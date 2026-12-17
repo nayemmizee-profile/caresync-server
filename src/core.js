@@ -5,9 +5,9 @@ import Stripe from "stripe";
 let client;
 let db;
 try {
-  client = new MongoClient(process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/caresync", { serverSelectionTimeoutMS: 8000 });
+  client = new MongoClient(process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/CareSync", { serverSelectionTimeoutMS: 8000 });
   await client.connect();
-  db = client.db(process.env.MONGODB_DB || "caresync");
+  db = client.db(process.env.MONGODB_DB || "CareSync");
   console.log(`Connected to MongoDB (${db.databaseName})`);
 } catch (err) {
   console.error("FAILED to connect to MongoDB. Set MONGODB_URI (Atlas) in server/.env — details:", err.message);

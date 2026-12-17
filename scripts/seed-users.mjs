@@ -17,8 +17,8 @@ import { MongoClient } from "mongodb";
 
 const NEXT_URL = (process.env.NEXT_URL || process.env.NEXT_AUTH_URL || "http://localhost:3000").replace(/\/$/, "");
 const API_URL = (process.env.API_URL || "http://localhost:4000").replace(/\/$/, "");
-const MONGODB_URI = process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/caresync";
-const DB_NAME = process.env.MONGODB_DB || "caresync";
+const MONGODB_URI = process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/CareSync";
+const DB_NAME = process.env.MONGODB_DB || "CareSync";
 
 const ACCOUNTS = [
   { name: "CareSync Admin", email: "admin@caresync.com", password: "Admin@1234", role: "patient" },
