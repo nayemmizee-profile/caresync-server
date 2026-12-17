@@ -1,7 +1,7 @@
-import { doctors, transactions, messages, usersCol, oid, resolveDoctor, requireAuth, asyncH } from "../core.js";
+import { doctors, slots, appointments, transactions, messages, usersCol, oid, todayStr, resolveDoctor, requireAuth, asyncH } from "../core.js";
 import { seedIfEmpty } from "../seedData.js";
 
-/** Admin: verification queue, user roles, transaction audit, support inbox, catalogue seed. */
+/** Admin: verification queue, live status, slot bookings, payment audit, users, support inbox, catalogue seed. */
 export function adminRoutes(app) {
   app.get("/api/admin/doctors", requireAuth(["admin"]), asyncH(async (_req, res) => {
     res.json(await doctors.find({}).sort({ createdAt: -1 }).toArray());
@@ -18,6 +18,10 @@ export function adminRoutes(app) {
     if (req.body.status && ["pending", "approved", "rejected", "suspended"].includes(req.body.status)) {
       set.status = req.body.status;
       if (req.body.status === "suspended" || req.body.status === "rejected") set.verified = false;
+    }
+    if (req.body.live !== undefined) {
+      set.live = Boolean(req.body.live);
+      set.liveSince = set.live ? new Date() : null;
     }
     await doctors.updateOne({ _id: doctor._id }, { $set: set });
     res.json({ ok: true, doctor: await doctors.findOne({ _id: doctor._id }) });
@@ -37,8 +41,69 @@ export function adminRoutes(app) {
     res.json({ ok: true });
   }));
 
+  // Enriched audit: which patient paid which doctor for which slot.
   app.get("/api/admin/transactions", requireAuth(["admin"]), asyncH(async (_req, res) => {
-    res.json(await transactions.find({}).sort({ createdAt: -1 }).limit(200).toArray());
+    const txs = await transactions.find({}).sort({ createdAt: -1 }).limit(200).toArray();
+    const enriched = await Promise.all(txs.map(async (tx) => {
+      const appt = tx.appointmentId && oid(tx.appointmentId)
+        ? await appointments.findOne(
+            { _id: oid(tx.appointmentId) },
+            { projection: { patientName: 1, doctorName: 1, specialty: 1, date: 1, startTime: 1, endTime: 1, mode: 1, fee: 1, status: 1, paymentStatus: 1 } },
+          )
+        : null;
+      let doctorName = appt?.doctorName || null;
+      let specialty = appt?.specialty || null;
+      if ((!doctorName || !specialty) && tx.doctorId && oid(tx.doctorId)) {
+        const d = await doctors.findOne({ _id: oid(tx.doctorId) }, { projection: { name: 1, specialty: 1 } });
+        doctorName = doctorName || d?.name || null;
+        specialty = specialty || d?.specialty || null;
+      }
+      return { ...tx, appointment: appt, doctorName, specialty };
+    }));
+    res.json(enriched);
+  }));
+
+  // Per-doctor slot occupancy for the next N days: booked (with patient) vs free.
+  app.get("/api/admin/slots-overview", requireAuth(["admin"]), asyncH(async (req, res) => {
+    const days = Math.min(60, Math.max(1, Number(req.query.days) || 14));
+    const from = todayStr();
+    const to = new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+    const [docList, slotList, appts] = await Promise.all([
+      doctors.find({}).sort({ live: -1, name: 1 }).toArray(),
+      slots.find({ date: { $gte: from, $lte: to }, active: { $ne: false } }).sort({ date: 1, startTime: 1 }).toArray(),
+      appointments.find({
+        date: { $gte: from, $lte: to },
+        status: { $in: ["Pending", "Confirmed", "In-Progress", "Completed"] },
+      }).toArray(),
+    ]);
+    const apptBySlot = new Map(appts.map((a) => [a.slotId, a]));
+    const byDoctor = new Map();
+    for (const s of slotList) {
+      const a = apptBySlot.get(s._id.toString());
+      const entry = {
+        _id: s._id, date: s.date, startTime: s.startTime, endTime: s.endTime, mode: s.mode, fee: s.fee,
+        booked: Boolean(a),
+        patientName: a?.patientName || null,
+        appointmentStatus: a?.status || null,
+        paymentStatus: a?.paymentStatus || null,
+        appointmentId: a?._id?.toString() || null,
+      };
+      if (!byDoctor.has(s.doctorId)) byDoctor.set(s.doctorId, []);
+      byDoctor.get(s.doctorId).push(entry);
+    }
+    res.json(docList.map((d) => {
+      const list = byDoctor.get(d._id.toString()) || [];
+      return {
+        doctor: {
+          _id: d._id, name: d.name, specialty: d.specialty, location: d.location,
+          live: Boolean(d.live), liveSince: d.liveSince || null,
+          verified: d.verified, status: d.status,
+        },
+        slots: list,
+        bookedCount: list.filter((s) => s.booked).length,
+        freeCount: list.filter((s) => !s.booked).length,
+      };
+    }));
   }));
 
   app.get("/api/admin/messages", requireAuth(["admin"]), asyncH(async (_req, res) => {
