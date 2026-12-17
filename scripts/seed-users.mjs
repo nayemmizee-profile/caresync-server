@@ -22,7 +22,7 @@ const DB_NAME = process.env.MONGODB_DB || "CareSync";
 
 const ACCOUNTS = [
   { name: "CareSync Admin", email: "admin@caresync.com", password: "Admin@1234", role: "patient" },
-  { name: "Dr. Demo Rahman", email: "doctor@caresync.com", password: "Doctor@123", role: "operator" },
+  { name: "Dr. med. David Berger", email: "doctor@caresync.com", password: "Doctor@123", role: "operator" },
   { name: "Demo Patient", email: "patient@caresync.com", password: "Patient@123", role: "patient" },
 ];
 
@@ -100,10 +100,10 @@ async function main() {
       method: "POST",
       cookie: doctorCookie,
       body: {
-        name: "Dr. Demo Rahman", specialty: "Cardiology", location: "Dhaka",
-        fee: 1200, clinic: "CareSync Demo Clinic, Gulshan", license: "BMDC A-90001",
-        experience: "10 years", bio: "Demo operator account created by the seed script. Cardiology consultations in-person and online.",
-        image: "", languages: ["English", "Bangla"],
+        name: "Dr. med. David Berger", specialty: "Kardiologie", location: "Berlin",
+        fee: 150, clinic: "Vivantes Klinikum Berlin", license: "Approbation · Ärztekammer Berlin, Nr. 90001",
+        experience: "10 years", bio: "Demo operator account created by the seed script. Kardiologie consultations in-person and online.",
+        image: "", languages: ["Deutsch", "English"],
       },
     });
     doctor = created.data;

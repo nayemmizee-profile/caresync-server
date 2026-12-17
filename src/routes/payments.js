@@ -49,7 +49,7 @@ export function paymentRoutes(app) {
         line_items: [{
           quantity: 1,
           price_data: {
-            currency: "bdt",
+            currency: "eur",
             unit_amount: Math.round(Number(appt.fee) * 100),
             product_data: { name: `CareSync consultation — ${appt.doctorName}` },
           },
@@ -59,7 +59,7 @@ export function paymentRoutes(app) {
       await transactions.insertOne({
         transactionId, stripeSessionId: session.id, appointmentId: String(appt._id),
         doctorId: appt.doctorId, patientId: req.user.id, patientName: req.user.name,
-        amount: Number(appt.fee), currency: "BDT", status: "Pending", gateway: "stripe",
+        amount: Number(appt.fee), currency: "EUR", status: "Pending", gateway: "stripe",
         createdAt: new Date(),
       });
       res.json({ url: session.url, sessionId: session.id, transactionId });
@@ -91,7 +91,7 @@ export function paymentRoutes(app) {
     await transactions.insertOne({
       transactionId, appointmentId: String(appt._id), doctorId: appt.doctorId,
       patientId: req.user.id, patientName: req.user.name,
-      amount: Number(appt.fee), currency: "BDT", status: "Paid", gateway: "demo",
+      amount: Number(appt.fee), currency: "EUR", status: "Paid", gateway: "demo",
       createdAt: new Date(), paidAt: new Date(),
     });
     await appointments.updateOne({ _id: appt._id }, { $set: { paymentStatus: "Paid", status: "Confirmed", transactionId, updatedAt: new Date() } });

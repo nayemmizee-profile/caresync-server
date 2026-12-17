@@ -67,7 +67,7 @@ export function doctorRoutes(app) {
       status: req.user.role === "admin" ? "approved" : "pending",
       experience: b.experience || "", experienceYears: Number(b.experienceYears) || 0,
       bio: b.bio || "", clinic: b.clinic || "", license: b.license || "",
-      image: b.image || "", languages: Array.isArray(b.languages) ? b.languages : ["English", "Bangla"],
+      image: b.image || "", languages: Array.isArray(b.languages) ? b.languages : ["Deutsch", "English"],
       createdAt: new Date(),
     };
     const result = await doctors.insertOne(doc);

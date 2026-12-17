@@ -1,15 +1,15 @@
 import { doctors, asyncH } from "../core.js";
 
 const TRIAGE_RULES = [
-  { dept: "Cardiology", keys: ["chest pain", "heart", "palpitation", "cardiac", "blood pressure", "cholesterol", "breathless", "shortness of breath", "ecg"] },
-  { dept: "Neurology", keys: ["headache", "migraine", "seizure", "numbness", "tingling", "stroke", "tremor", "memory", "dizziness", "vertigo", "epilepsy"] },
-  { dept: "Pediatrics", keys: ["child", "baby", "infant", "toddler", "my son", "my daughter", "pediatric", "vaccin"] },
-  { dept: "Dermatology", keys: ["skin", "rash", "acne", "eczema", "hair fall", "allergy", "itch", "psoriasis", "mole", "fungal"] },
-  { dept: "Orthopedics", keys: ["joint", "knee", "back pain", "fracture", "bone", "sprain", "arthritis", "shoulder", "neck pain", "osteo"] },
-  { dept: "General Medicine", keys: ["fever", "cough", "cold", "stomach", "diarrhea", "vomiting", "weakness", "infection", "flu", "head cold", "digest"] },
+  { dept: "Kardiologie", keys: ["chest pain", "heart", "palpitation", "cardiac", "blood pressure", "cholesterol", "breathless", "shortness of breath", "ecg", "brustschmerz", "herz", "bluthochdruck", "atemnot"] },
+  { dept: "Neurologie", keys: ["headache", "migraine", "seizure", "numbness", "tingling", "stroke", "tremor", "memory", "dizziness", "vertigo", "epilepsy", "kopfschmerz", "schwindel", "taubheitsgefühl", "krampf"] },
+  { dept: "Pädiatrie", keys: ["child", "baby", "infant", "toddler", "my son", "my daughter", "pediatric", "vaccin", "kind", "baby", "säugling", "kleinkind", "impfung"] },
+  { dept: "Dermatologie", keys: ["skin", "rash", "acne", "eczema", "hair fall", "allergy", "itch", "psoriasis", "mole", "fungal", "haut", "ausschlag", "juckreiz", "haarausfall"] },
+  { dept: "Orthopädie", keys: ["joint", "knee", "back pain", "fracture", "bone", "sprain", "arthritis", "shoulder", "neck pain", "osteo", "gelenk", "knie", "rückenschmerz", "knochenbruch"] },
+  { dept: "Allgemeinmedizin", keys: ["fever", "cough", "cold", "stomach", "diarrhea", "vomiting", "weakness", "infection", "flu", "head cold", "digest", "fieber", "husten", "durchfall", "erkältung"] },
 ];
-const EMERGENCY_KEYS = ["chest pain", "cannot breathe", "can't breathe", "severe bleeding", "unconscious", "stroke", "suicid", "seizure", "heart attack"];
-const DISCLAIMER = "CareSync AI gives general information only and does not replace professional medical advice, diagnosis or treatment. If your symptoms are severe or sudden, go to the nearest emergency department or call 999.";
+const EMERGENCY_KEYS = ["chest pain", "cannot breathe", "can't breathe", "severe bleeding", "unconscious", "stroke", "suicid", "seizure", "heart attack", "brustschmerz", "atemnot", "bewusstlos", "schlaganfall", "herzinfarkt", "starke blutung"];
+const DISCLAIMER = "CareSync AI gives general information only and does not replace professional medical advice, diagnosis or treatment. If your symptoms are severe or sudden, go to the nearest emergency department (Notaufnahme) or call 112.";
 
 function ruleTriage(text) {
   const t = text.toLowerCase();
@@ -20,7 +20,7 @@ function ruleTriage(text) {
   }
   const urgent = EMERGENCY_KEYS.some((k) => t.includes(k));
   return {
-    department: best && bestScore > 0 ? best.dept : "General Medicine",
+    department: best && bestScore > 0 ? best.dept : "Allgemeinmedizin",
     urgency: urgent ? "Urgent — seek emergency care now" : "Routine — book a consultation",
   };
 }
@@ -49,7 +49,7 @@ export function aiRoutes(app) {
     }
     if (!reply) {
       reply = triage.urgency.startsWith("Urgent")
-        ? `Based on what you described, this needs urgent attention — please go to the nearest emergency department or call 999 now. After emergency care, a ${triage.department} specialist can help with follow-up.`
+        ? `Based on what you described, this needs urgent attention — please go to the nearest emergency department (Notaufnahme) or call 112 now. After emergency care, a ${triage.department} specialist can help with follow-up.`
         : `Based on your symptoms, consulting a ${triage.department} specialist is a sensible next step. A doctor can examine you, order any tests, and confirm the cause. Browse verified ${triage.department} specialists below or book a slot when ready.`;
     }
     const suggested = await doctors.find({ specialty: triage.department, verified: true, status: { $ne: "suspended" } })
