@@ -1,0 +1,115 @@
+import { appointments, slots, doctors, oid, todayStr, resolveDoctor, requireAuth, asyncH } from "../core.js";
+
+const BLOCKING_STATUSES = ["Pending", "Confirmed", "In-Progress"];
+
+/** Booking with double-booking prevention (Challenge 2, part 2), queue flow, prescriptions, ratings. */
+export function appointmentRoutes(app) {
+  app.post("/api/appointments", requireAuth(["patient", "operator", "admin"]), asyncH(async (req, res) => {
+    const b = req.body || {};
+    let slot = b.slotId && oid(b.slotId) ? await slots.findOne({ _id: oid(b.slotId) }) : null;
+    if (!slot) {
+      const d = b.doctorId ? await resolveDoctor(b.doctorId) : null;
+      slot = await slots.findOne({
+        doctorId: d ? d._id.toString() : b.doctorId,
+        date: b.date, startTime: b.startTime, endTime: b.endTime, active: { $ne: false },
+      });
+    }
+    if (!slot) return res.status(404).json({ error: "Slot not found or no longer available" });
+    if (slot.date < todayStr()) return res.status(400).json({ error: "This slot is in the past" });
+
+    const doctor = await doctors.findOne({ _id: oid(slot.doctorId) });
+    const collision = await appointments.findOne({
+      doctorId: slot.doctorId, date: slot.date, startTime: slot.startTime, endTime: slot.endTime,
+      status: { $in: BLOCKING_STATUSES },
+    });
+    if (collision) return res.status(409).json({ error: "This slot has just been booked. Please choose another time." });
+
+    const appointment = {
+      slotId: slot._id.toString(),
+      doctorId: slot.doctorId, doctorName: slot.doctorName || doctor?.name || "Specialist",
+      specialty: slot.specialty || doctor?.specialty || "",
+      doctorLicense: doctor?.license || "",
+      patientId: req.user.id, patientName: req.user.name, patientEmail: req.user.email,
+      date: slot.date, startTime: slot.startTime, endTime: slot.endTime,
+      mode: slot.mode, fee: slot.fee,
+      reason: String(b.reason || b.symptoms || "").slice(0, 2000),
+      status: "Pending", paymentStatus: "Unpaid",
+      prescription: "", notes: "", rating: null,
+      createdAt: new Date(), updatedAt: new Date(),
+    };
+    const result = await appointments.insertOne(appointment);
+    res.status(201).json({ _id: result.insertedId, ...appointment });
+  }));
+
+  async function scopedAppointmentFilter(req, id) {
+    const base = id ? { _id: oid(id) } : {};
+    if (req.user.role === "admin") return base;
+    if (req.user.role === "operator") {
+      const mine = await doctors.findOne({ ownerId: req.user.id });
+      const ids = [mine?._id.toString()].filter(Boolean);
+      return { ...base, $or: [{ doctorId: { $in: ids } }, { doctorId: req.user.id }] };
+    }
+    return { ...base, patientId: req.user.id };
+  }
+
+  app.get("/api/appointments", requireAuth(["patient", "operator", "admin"]), asyncH(async (req, res) => {
+    const filter = await scopedAppointmentFilter(req);
+    if (req.user.role === "admin" && req.query.doctorId) {
+      const d = await resolveDoctor(req.query.doctorId);
+      filter.doctorId = d ? d._id.toString() : req.query.doctorId;
+    }
+    if (req.query.status) filter.status = req.query.status;
+    res.json(await appointments.find(filter).sort({ date: -1, startTime: -1, createdAt: -1 }).limit(300).toArray());
+  }));
+
+  app.get("/api/appointments/:id", requireAuth(["patient", "operator", "admin"]), asyncH(async (req, res) => {
+    if (!oid(req.params.id)) return res.status(400).json({ error: "Invalid appointment id" });
+    const appt = await appointments.findOne(await scopedAppointmentFilter(req, req.params.id));
+    if (!appt) return res.status(404).json({ error: "Appointment not found" });
+    res.json(appt);
+  }));
+
+  app.patch("/api/appointments/:id/cancel", requireAuth(["patient", "operator", "admin"]), asyncH(async (req, res) => {
+    if (!oid(req.params.id)) return res.status(400).json({ error: "Invalid appointment id" });
+    const appt = await appointments.findOne(await scopedAppointmentFilter(req, req.params.id));
+    if (!appt) return res.status(404).json({ error: "Appointment not found" });
+    if (appt.status === "Completed") return res.status(400).json({ error: "A completed appointment cannot be cancelled" });
+    await appointments.updateOne({ _id: appt._id }, { $set: { status: "Cancelled", updatedAt: new Date() } });
+    res.json({ ok: true });
+  }));
+
+  app.patch("/api/appointments/:id/status", requireAuth(["operator", "admin"]), asyncH(async (req, res) => {
+    if (!oid(req.params.id)) return res.status(400).json({ error: "Invalid appointment id" });
+    const allowed = ["Pending", "Confirmed", "In-Progress", "Completed", "Cancelled"];
+    const appt = await appointments.findOne(await scopedAppointmentFilter(req, req.params.id));
+    if (!appt) return res.status(404).json({ error: "Appointment not found" });
+    const set = { updatedAt: new Date() };
+    if (req.body.status) {
+      if (!allowed.includes(req.body.status)) return res.status(400).json({ error: "Invalid status" });
+      set.status = req.body.status;
+    }
+    if (req.body.prescription !== undefined) set.prescription = String(req.body.prescription).slice(0, 5000);
+    if (req.body.notes !== undefined) set.notes = String(req.body.notes).slice(0, 5000);
+    if (req.body.attended !== undefined) set.attended = Boolean(req.body.attended);
+    await appointments.updateOne({ _id: appt._id }, { $set: set });
+    res.json({ ok: true, appointment: await appointments.findOne({ _id: appt._id }) });
+  }));
+
+  app.post("/api/appointments/:id/rating", requireAuth(["patient"]), asyncH(async (req, res) => {
+    if (!oid(req.params.id)) return res.status(400).json({ error: "Invalid appointment id" });
+    const rating = Number(req.body.rating);
+    if (!rating || rating < 1 || rating > 5) return res.status(400).json({ error: "Rating must be between 1 and 5" });
+    const appt = await appointments.findOne({ _id: oid(req.params.id), patientId: req.user.id });
+    if (!appt) return res.status(404).json({ error: "Appointment not found" });
+    if (appt.status !== "Completed") return res.status(400).json({ error: "You can rate after the consultation is completed" });
+    await appointments.updateOne({ _id: appt._id }, { $set: { rating, updatedAt: new Date() } });
+    const [agg] = await appointments.aggregate([
+      { $match: { doctorId: appt.doctorId, rating: { $ne: null } } },
+      { $group: { _id: null, avg: { $avg: "$rating" }, n: { $sum: 1 } } },
+    ]).toArray();
+    if (agg && oid(appt.doctorId)) {
+      await doctors.updateOne({ _id: oid(appt.doctorId) }, { $set: { rating: Math.round(agg.avg * 10) / 10, reviews: agg.n } });
+    }
+    res.json({ ok: true });
+  }));
+}
