@@ -1,4 +1,4 @@
-import { doctors, slots, appointments, transactions, messages, usersCol, oid, todayStr, resolveDoctor, requireAuth, asyncH } from "../core.js";
+import { doctors, slots, appointments, transactions, messages, usersCol, oid, todayStr, resolveDoctor, requireAuth, asyncH, expireStaleBookings } from "../core.js";
 import { seedIfEmpty } from "../seedData.js";
 
 /** Admin: verification queue, live status, slot bookings, payment audit, users, support inbox, catalogue seed. */
@@ -65,6 +65,7 @@ export function adminRoutes(app) {
 
   // Per-doctor slot occupancy for the next N days: booked (with patient) vs free.
   app.get("/api/admin/slots-overview", requireAuth(["admin"]), asyncH(async (req, res) => {
+    await expireStaleBookings();
     const days = Math.min(60, Math.max(1, Number(req.query.days) || 14));
     const from = todayStr();
     const to = new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);

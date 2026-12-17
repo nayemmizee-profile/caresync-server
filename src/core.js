@@ -92,6 +92,24 @@ export function getStripe() {
   return new Stripe(process.env.STRIPE_SECRET_KEY);
 }
 
+/** Booking payment window: unpaid Pending bookings expire after this many minutes. */
+const parsedTtl = Number(process.env.BOOKING_TTL_MINUTES);
+export const BOOKING_TTL_MINUTES = Number.isFinite(parsedTtl) && parsedTtl >= 0 ? parsedTtl : 10;
+
+/**
+ * Expire stale unpaid bookings so their slots become bookable again.
+ * Runs on booking/payment/admin requests and on a 60s interval (see index.js).
+ * Returns how many bookings expired.
+ */
+export async function expireStaleBookings() {
+  const cutoff = new Date(Date.now() - BOOKING_TTL_MINUTES * 60000);
+  const r = await appointments.updateMany(
+    { status: "Pending", paymentStatus: "Unpaid", createdAt: { $lt: cutoff } },
+    { $set: { status: "Expired", expiredAt: new Date(), updatedAt: new Date() } },
+  );
+  return r.modifiedCount || 0;
+}
+
 export async function markSessionPaid(sessionId) {
   const tx = await transactions.findOne({ stripeSessionId: sessionId });
   if (!tx || tx.status === "Paid") return tx;

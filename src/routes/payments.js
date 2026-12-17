@@ -1,6 +1,6 @@
 import express from "express";
 import Stripe from "stripe";
-import { appointments, transactions, oid, clientUrl, getStripe, markSessionPaid, requireAuth, asyncH } from "../core.js";
+import { appointments, transactions, oid, clientUrl, getStripe, markSessionPaid, requireAuth, asyncH, expireStaleBookings, BOOKING_TTL_MINUTES } from "../core.js";
 
 /** Stripe webhook — must be registered BEFORE express.json() (needs raw body). */
 export function paymentWebhook(app) {
@@ -30,11 +30,13 @@ export function paymentWebhook(app) {
 /** Stripe Checkout, session verification, demo fallback, payment history, gateway callbacks. */
 export function paymentRoutes(app) {
   app.post("/api/payments/checkout", requireAuth(["patient"]), asyncH(async (req, res) => {
+    await expireStaleBookings();
     const stripe = getStripe();
     const { appointmentId } = req.body || {};
     if (!oid(appointmentId)) return res.status(400).json({ error: "A valid appointmentId is required" });
     const appt = await appointments.findOne({ _id: oid(appointmentId), patientId: req.user.id });
     if (!appt) return res.status(404).json({ error: "Appointment not found" });
+    if (appt.status === "Expired") return res.status(400).json({ error: `This booking expired after ${BOOKING_TTL_MINUTES} minutes without payment. The slot has been released — please book a new slot.` });
     if (appt.status === "Cancelled") return res.status(400).json({ error: "This appointment was cancelled" });
     if (appt.paymentStatus === "Paid") return res.status(409).json({ error: "This appointment is already paid" });
     if (!stripe) {
@@ -82,10 +84,12 @@ export function paymentRoutes(app) {
   }));
 
   app.post("/api/payments/mock", requireAuth(["patient"]), asyncH(async (req, res) => {
+    await expireStaleBookings();
     const { appointmentId } = req.body || {};
     if (!oid(appointmentId)) return res.status(400).json({ error: "A valid appointmentId is required" });
     const appt = await appointments.findOne({ _id: oid(appointmentId), patientId: req.user.id });
     if (!appt) return res.status(404).json({ error: "Appointment not found" });
+    if (appt.status === "Expired") return res.status(400).json({ error: `This booking expired after ${BOOKING_TTL_MINUTES} minutes without payment. The slot has been released — please book a new slot.` });
     if (appt.paymentStatus === "Paid") return res.status(409).json({ error: "Already paid" });
     const transactionId = `CS-DEMO-${Date.now()}`;
     await transactions.insertOne({

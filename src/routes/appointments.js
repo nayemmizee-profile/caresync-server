@@ -1,10 +1,11 @@
-import { appointments, slots, doctors, oid, todayStr, resolveDoctor, requireAuth, asyncH } from "../core.js";
+import { appointments, slots, doctors, oid, todayStr, resolveDoctor, requireAuth, asyncH, expireStaleBookings } from "../core.js";
 
 const BLOCKING_STATUSES = ["Pending", "Confirmed", "In-Progress"];
 
 /** Booking with double-booking prevention (Challenge 2, part 2), queue flow, prescriptions, ratings. */
 export function appointmentRoutes(app) {
   app.post("/api/appointments", requireAuth(["patient", "operator", "admin"]), asyncH(async (req, res) => {
+    await expireStaleBookings(); // free slots whose payment window has passed
     const b = req.body || {};
     let slot = b.slotId && oid(b.slotId) ? await slots.findOne({ _id: oid(b.slotId) }) : null;
     if (!slot) {
@@ -53,6 +54,7 @@ export function appointmentRoutes(app) {
   }
 
   app.get("/api/appointments", requireAuth(["patient", "operator", "admin"]), asyncH(async (req, res) => {
+    await expireStaleBookings();
     const filter = await scopedAppointmentFilter(req);
     if (req.user.role === "admin" && req.query.doctorId) {
       const d = await resolveDoctor(req.query.doctorId);

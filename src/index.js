@@ -10,6 +10,7 @@ import { miscRoutes } from "./routes/misc.js";
 import { analyticsRoutes } from "./routes/analytics.js";
 import { adminRoutes } from "./routes/admin.js";
 import { aiRoutes } from "./routes/ai.js";
+import { expireStaleBookings } from "./core.js";
 
 const app = express();
 const allowedOrigins = (process.env.CLIENT_URL || "http://localhost:3000")
@@ -43,6 +44,16 @@ app.use((err, _req, res, _next) => {
   res.status(err.status || 500).json({ error: err.message || "Internal server error" });
 });
 app.use((_req, res) => res.status(404).json({ error: "API route not found" }));
+
+// Release slots from unpaid bookings older than the payment window (default 10 min).
+setInterval(async () => {
+  try {
+    const n = await expireStaleBookings();
+    if (n) console.log(`Expired ${n} unpaid booking(s); slot(s) released.`);
+  } catch (e) {
+    console.error("Booking expiry sweep failed:", e.message);
+  }
+}, 60000);
 
 const port = process.env.PORT || 4000;
 app.listen(port, () => console.log(`CareSync API running on http://localhost:${port}`));
