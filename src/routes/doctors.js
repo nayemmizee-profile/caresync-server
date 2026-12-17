@@ -14,6 +14,7 @@ export function doctorRoutes(app) {
   app.get("/api/doctors", asyncH(async (req, res) => {
     const q = req.query;
     const query = { verified: true, status: { $ne: "suspended" } };
+    if (q.live === "true" || q.live === "1") query.live = true;
     const specialty = q.specialty || q.department;
     if (specialty) query.specialty = { $regex: esc(specialty), $options: "i" };
     if (q.location || q.city) query.location = { $regex: esc(q.location || q.city), $options: "i" };
@@ -82,6 +83,10 @@ export function doctorRoutes(app) {
     }
     const set = { updatedAt: new Date() };
     for (const f of DOCTOR_FIELDS) if (req.body[f] !== undefined) set[f] = f === "fee" ? Number(req.body[f]) : req.body[f];
+    if (req.body.live !== undefined) {
+      set.live = Boolean(req.body.live);
+      set.liveSince = set.live ? new Date() : null;
+    }
     if (req.user.role === "admin") {
       if (req.body.verified !== undefined) set.verified = Boolean(req.body.verified);
       if (req.body.status) set.status = req.body.status;
