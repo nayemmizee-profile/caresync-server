@@ -1,0 +1,106 @@
+import { MongoClient, ObjectId } from "mongodb";
+import Stripe from "stripe";
+
+/* ---------- database connection (MongoDB Atlas via MONGODB_URI) ---------- */
+let client;
+let db;
+try {
+  client = new MongoClient(process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/caresync", { serverSelectionTimeoutMS: 8000 });
+  await client.connect();
+  db = client.db(process.env.MONGODB_DB || "caresync");
+  console.log(`Connected to MongoDB (${db.databaseName})`);
+} catch (err) {
+  console.error("FAILED to connect to MongoDB. Set MONGODB_URI (Atlas) in server/.env — details:", err.message);
+  process.exit(1);
+}
+
+export const doctors = db.collection("doctors");
+export const slots = db.collection("slots");
+export const appointments = db.collection("appointments");
+export const transactions = db.collection("transactions");
+export const bookmarks = db.collection("bookmarks");
+export const messages = db.collection("messages");
+export const usersCol = db.collection("user");
+
+await bookmarks.createIndex({ userId: 1, doctorId: 1 }, { unique: true }).catch(() => {});
+
+/* ---------- helpers ---------- */
+export const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+export const isOid = (s) => typeof s === "string" && /^[0-9a-fA-F]{24}$/.test(s);
+export const oid = (s) => (isOid(s) ? new ObjectId(s) : null);
+export const slugify = (s) => String(s).toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+export const todayStr = () => new Date().toISOString().slice(0, 10);
+export const asyncH = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+export const clientUrl = () => (process.env.CLIENT_URL || "http://localhost:3000").split(",")[0].trim();
+
+export async function resolveDoctor(ref) {
+  if (!ref) return null;
+  if (isOid(ref)) {
+    const byId = await doctors.findOne({ _id: new ObjectId(ref) });
+    if (byId) return byId;
+  }
+  return doctors.findOne({ $or: [{ slug: ref }, { ownerId: ref }] });
+}
+
+/* ---------- BetterAuth session forwarding + role middleware (Challenge 3) ---------- */
+export async function sessionFor(req) {
+  const cookie = req.headers.cookie;
+  if (!cookie) return null;
+  const base = (process.env.NEXT_AUTH_URL || "http://localhost:3000").replace(/\/$/, "");
+  const r = await fetch(`${base}/api/auth/get-session`, {
+    headers: { cookie },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!r.ok) return null;
+  const data = await r.json();
+  return data?.session ? data : null;
+}
+
+export function requireAuth(roles) {
+  return async (req, res, next) => {
+    try {
+      const session = await sessionFor(req);
+      if (!session?.user) return res.status(401).json({ error: "Authentication required. Please log in." });
+      const role = session.user.role || "patient";
+      if (roles && !roles.includes(role)) {
+        return res.status(403).json({ error: `This action requires role: ${roles.join(" or ")}` });
+      }
+      req.session = session;
+      req.user = session.user;
+      req.user.role = role;
+      next();
+    } catch {
+      res.status(401).json({ error: "Invalid or expired session" });
+    }
+  };
+}
+
+/* ---------- slot overlap (Challenge 2, part 1) ---------- */
+export function overlaps(aStart, aEnd, bStart, bEnd) { return aStart < bEnd && bStart < aEnd; }
+
+export async function slotClash(doctorProfileId, date, startTime, endTime, excludeId) {
+  const daySlots = await slots.find({
+    doctorId: doctorProfileId, date, active: { $ne: false },
+    ...(excludeId ? { _id: { $ne: oid(excludeId) } } : {}),
+  }).toArray();
+  return daySlots.some((s) => overlaps(startTime, endTime, s.startTime, s.endTime));
+}
+
+/* ---------- Stripe ---------- */
+export function getStripe() {
+  if (!process.env.STRIPE_SECRET_KEY) return null;
+  return new Stripe(process.env.STRIPE_SECRET_KEY);
+}
+
+export async function markSessionPaid(sessionId) {
+  const tx = await transactions.findOne({ stripeSessionId: sessionId });
+  if (!tx || tx.status === "Paid") return tx;
+  await transactions.updateOne({ _id: tx._id }, { $set: { status: "Paid", paidAt: new Date() } });
+  if (tx.appointmentId && oid(tx.appointmentId)) {
+    await appointments.updateOne(
+      { _id: oid(tx.appointmentId) },
+      { $set: { paymentStatus: "Paid", status: "Confirmed", transactionId: tx.transactionId, updatedAt: new Date() } },
+    );
+  }
+  return tx;
+}
