@@ -56,4 +56,4 @@ setInterval(async () => {
 }, 60000);
 
 const port = process.env.PORT || 4000;
-app.listen(port, () => console.log(`CareSync API running on http://localhost:${port}`));
+app.listen(port, () => console.log(`Live Doctor API running on http://localhost:${port}`));

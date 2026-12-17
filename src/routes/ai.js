@@ -9,7 +9,7 @@ const TRIAGE_RULES = [
   { dept: "Allgemeinmedizin", keys: ["fever", "cough", "cold", "stomach", "diarrhea", "vomiting", "weakness", "infection", "flu", "head cold", "digest", "fieber", "husten", "durchfall", "erkältung"] },
 ];
 const EMERGENCY_KEYS = ["chest pain", "cannot breathe", "can't breathe", "severe bleeding", "unconscious", "stroke", "suicid", "seizure", "heart attack", "brustschmerz", "atemnot", "bewusstlos", "schlaganfall", "herzinfarkt", "starke blutung"];
-const DISCLAIMER = "CareSync AI gives general information only and does not replace professional medical advice, diagnosis or treatment. If your symptoms are severe or sudden, go to the nearest emergency department (Notaufnahme) or call 112.";
+const DISCLAIMER = "Live Doctor AI gives general information only and does not replace professional medical advice, diagnosis or treatment. If your symptoms are severe or sudden, go to the nearest emergency department (Notaufnahme) or call 112.";
 
 function ruleTriage(text) {
   const t = text.toLowerCase();
@@ -34,7 +34,7 @@ export function aiRoutes(app) {
     let reply = null;
     if (process.env.GEMINI_API_KEY) {
       try {
-        const prompt = `You are CareSync's AI health assistant. Give cautious, general triage information (not a diagnosis), suggest a likely department, and advise when to seek urgent care. Keep it under 130 words. User: "${message}"`;
+        const prompt = `You are Live Doctor's AI health assistant. Give cautious, general triage information (not a diagnosis), suggest a likely department, and advise when to seek urgent care. Keep it under 130 words. User: "${message}"`;
         for (const model of ["gemini-2.0-flash", "gemini-1.5-flash"]) {
           const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${process.env.GEMINI_API_KEY}`, {
             method: "POST", headers: { "Content-Type": "application/json" },

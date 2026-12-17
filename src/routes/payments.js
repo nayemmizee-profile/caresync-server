@@ -53,7 +53,7 @@ export function paymentRoutes(app) {
           price_data: {
             currency: "eur",
             unit_amount: Math.round(Number(appt.fee) * 100),
-            product_data: { name: `CareSync consultation — ${appt.doctorName}` },
+            product_data: { name: `Live Doctor consultation — ${appt.doctorName}` },
           },
         }],
         metadata: { appointmentId: String(appt._id), doctorId: String(appt.doctorId), transactionId },
