@@ -88,7 +88,12 @@ export function paymentRoutes(app) {
     const sessionId = req.query.session_id;
     if (!sessionId) return res.status(400).json({ error: "session_id is required" });
     if (!stripe) return res.status(503).json({ error: "Stripe is not configured", code: "STRIPE_NOT_CONFIGURED" });
-    const session = await stripe.checkout.sessions.retrieve(sessionId);
+    let session;
+    try {
+      session = await stripe.checkout.sessions.retrieve(sessionId);
+    } catch {
+      return res.status(404).json({ error: "Checkout session not found" });
+    }
     if (session.payment_status !== "paid") return res.json({ status: session.payment_status || "unpaid" });
     const appointmentId = session.metadata?.appointmentId;
     const txId = session.metadata?.transactionId;
