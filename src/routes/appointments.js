@@ -12,6 +12,47 @@ import {
 
 const BLOCKING_STATUSES = ["Pending", "Confirmed", "In-Progress", "AwaitingPayment"];
 
+function cleanPrescriptionDetails(input) {
+  if (!input || typeof input !== "object") return null;
+  const str = (v, max) => String(v ?? "").trim().slice(0, max);
+  const medicines = Array.isArray(input.medicines)
+    ? input.medicines.slice(0, 12).map((m) => ({
+        name: str(m?.name, 120),
+        strength: str(m?.strength, 60),
+        form: str(m?.form, 60),
+        dosage: str(m?.dosage, 80),
+        frequency: str(m?.frequency, 80),
+        duration: str(m?.duration, 80),
+        instructions: str(m?.instructions, 200),
+      })).filter((m) => m.name)
+    : [];
+  const details = {
+    diagnosis: str(input.diagnosis, 1000),
+    medicines,
+    advice: str(input.advice, 2000),
+    followUp: str(input.followUp, 500),
+    issuedAt: new Date(),
+  };
+  return details.diagnosis || medicines.length || details.advice || details.followUp ? details : null;
+}
+
+function prescriptionToText(details) {
+  if (!details) return "";
+  const lines = [];
+  if (details.diagnosis) lines.push(`Diagnosis: ${details.diagnosis}`);
+  if (details.medicines?.length) {
+    lines.push("Medication (Rp):");
+    details.medicines.forEach((m, i) => {
+      const parts = [m.name, m.strength, m.form].filter(Boolean).join(" ");
+      const dose = [m.dosage, m.frequency, m.duration].filter(Boolean).join(" · ");
+      lines.push(`${i + 1}. ${parts}${dose ? ` — ${dose}` : ""}${m.instructions ? ` (${m.instructions})` : ""}`);
+    });
+  }
+  if (details.advice) lines.push(`Advice: ${details.advice}`);
+  if (details.followUp) lines.push(`Follow-up: ${details.followUp}`);
+  return lines.join("\n").slice(0, 5000);
+}
+
 /** Booking with double-booking prevention (Challenge 2, part 2), queue flow, prescriptions, ratings. */
 export function appointmentRoutes(app) {
   app.post(
@@ -63,6 +104,8 @@ export function appointmentRoutes(app) {
         doctorName: slot.doctorName || doctor?.name || "Specialist",
         specialty: slot.specialty || doctor?.specialty || "",
         doctorLicense: doctor?.license || "",
+        doctorClinic: doctor?.clinic || "",
+        doctorImage: doctor?.image || "",
         patientId: req.user.id,
         patientName: req.user.name,
         patientEmail: req.user.email,
@@ -76,6 +119,7 @@ export function appointmentRoutes(app) {
         paymentStatus: "Unpaid",
         expiresAt: new Date(Date.now() + 10 * 60000),
         prescription: "",
+        prescriptionDetails: null,
         notes: "",
         rating: null,
         createdAt: new Date(),
@@ -187,8 +231,15 @@ export function appointmentRoutes(app) {
           return res.status(400).json({ error: "Invalid status" });
         set.status = req.body.status;
       }
-      if (req.body.prescription !== undefined)
+      if (req.body.prescriptionDetails !== undefined) {
+        const details = cleanPrescriptionDetails(req.body.prescriptionDetails);
+        set.prescriptionDetails = details;
+        set.prescription = prescriptionToText(details) || String(req.body.prescription || "").slice(0, 5000);
+        if (details) set.prescriptionIssuedAt = details.issuedAt;
+      } else if (req.body.prescription !== undefined) {
         set.prescription = String(req.body.prescription).slice(0, 5000);
+        set.prescriptionDetails = null;
+      }
       if (req.body.notes !== undefined)
         set.notes = String(req.body.notes).slice(0, 5000);
       if (req.body.attended !== undefined)
