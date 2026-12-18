@@ -20,6 +20,7 @@ export const appointments = db.collection("appointments");
 export const transactions = db.collection("transactions");
 export const bookmarks = db.collection("bookmarks");
 export const messages = db.collection("messages");
+export const testimonials = db.collection("testimonials");
 export const usersCol = db.collection("user");
 
 await bookmarks.createIndex({ userId: 1, doctorId: 1 }, { unique: true }).catch(() => {});
