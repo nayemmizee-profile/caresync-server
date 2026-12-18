@@ -52,7 +52,7 @@ export function analyticsRoutes(app) {
       totalAppointments: totals[0]?.totalAppointments || 0,
       averageRating: Math.round((totals[0]?.averageRating || 0) * 10) / 10,
       completed: statusMap["Completed"] || 0,
-      upcoming: (statusMap["Pending"] || 0) + (statusMap["Confirmed"] || 0) + (statusMap["In-Progress"] || 0),
+      upcoming: (statusMap["Pending"] || 0) + (statusMap["AwaitingPayment"] || 0) + (statusMap["Confirmed"] || 0) + (statusMap["In-Progress"] || 0),
       cancelled: statusMap["Cancelled"] || 0,
       revenue: rev?.revenue || 0,
       monthly,

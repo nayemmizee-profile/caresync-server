@@ -26,8 +26,11 @@ await bookmarks.createIndex({ userId: 1, doctorId: 1 }, { unique: true }).catch(
 
 /* ---------- helpers ---------- */
 export const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-export const isOid = (s) => typeof s === "string" && /^[0-9a-fA-F]{24}$/.test(s);
-export const oid = (s) => (isOid(s) ? new ObjectId(s) : null);
+export const isOid = (s) => (typeof s === "string" && /^[0-9a-fA-F]{24}$/.test(s)) || s instanceof ObjectId;
+export const oid = (s) => {
+  if (s instanceof ObjectId) return s;
+  return isOid(s) ? new ObjectId(s) : null;
+};
 export const slugify = (s) => String(s).toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
 export const todayStr = () => new Date().toISOString().slice(0, 10);
 export const asyncH = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -129,9 +132,22 @@ export const BOOKING_TTL_MINUTES = Number.isFinite(parsedTtl) && parsedTtl >= 0 
  * Returns how many bookings expired.
  */
 export async function expireStaleBookings() {
-  const cutoff = new Date(Date.now() - BOOKING_TTL_MINUTES * 60000);
+  const now = new Date();
+  const cutoff = new Date(now.getTime() - BOOKING_TTL_MINUTES * 60000);
+  const stale = await appointments.find({
+    paymentStatus: "Unpaid",
+    status: { $in: ["Pending", "AwaitingPayment"] },
+  }, { projection: { status: 1, createdAt: 1, expiresAt: 1 } }).toArray();
+  const ids = stale
+    .filter((a) => {
+      const expiry = a.expiresAt instanceof Date ? a.expiresAt : a.expiresAt ? new Date(a.expiresAt) : null;
+      if (expiry && !Number.isNaN(expiry.getTime())) return expiry < now;
+      return a.createdAt instanceof Date ? a.createdAt < cutoff : new Date(a.createdAt) < cutoff;
+    })
+    .map((a) => a._id);
+  if (!ids.length) return 0;
   const r = await appointments.updateMany(
-    { status: "Pending", paymentStatus: "Unpaid", createdAt: { $lt: cutoff } },
+    { _id: { $in: ids } },
     { $set: { status: "Expired", expiredAt: new Date(), updatedAt: new Date() } },
   );
   return r.modifiedCount || 0;
@@ -143,9 +159,55 @@ export async function markSessionPaid(sessionId) {
   await transactions.updateOne({ _id: tx._id }, { $set: { status: "Paid", paidAt: new Date() } });
   if (tx.appointmentId && oid(tx.appointmentId)) {
     await appointments.updateOne(
-      { _id: oid(tx.appointmentId) },
+      { _id: oid(tx.appointmentId), status: "Pending" },
       { $set: { paymentStatus: "Paid", status: "Confirmed", transactionId: tx.transactionId, updatedAt: new Date() } },
     );
   }
   return tx;
+}
+
+/**
+ * Confirm a paid booking after its Stripe Checkout session has been verified.
+ * Returns:
+ *  - { ok:true, granted:true }  newly confirmed
+ *  - { ok:true, granted:false } already paid
+ *  - { ok:false, code:"BOOKING_EXPIRED" } payment window closed; needs refund/rebook
+ *  - { ok:false, code:"NOT_FOUND" } appointment missing
+ */
+export async function confirmPaidBooking(appointmentId, txId) {
+  const id = oid(appointmentId);
+  if (!id) return { ok: false, code: "NOT_FOUND", appointment: null };
+  const appointment = await appointments.findOne({ _id: id });
+  if (!appointment) return { ok: false, code: "NOT_FOUND", appointment: null };
+  if (appointment.paymentStatus === "Paid") return { ok: true, granted: false, appointment };
+  if (["Pending", "AwaitingPayment"].includes(appointment.status)) {
+    const result = await appointments.updateOne(
+      { _id: appointment._id, status: { $in: ["Pending", "AwaitingPayment"] }, paymentStatus: "Unpaid" },
+      { $set: { paymentStatus: "Paid", status: "Confirmed", transactionId: txId, paidAt: new Date(), updatedAt: new Date() } },
+    );
+    if (result.modifiedCount === 1) {
+      const updated = await appointments.findOne({ _id: appointment._id });
+      return { ok: true, granted: true, appointment: updated };
+    }
+    const latest = await appointments.findOne({ _id: appointment._id });
+    if (latest?.paymentStatus === "Paid") return { ok: true, granted: false, appointment: latest };
+  }
+  return { ok: false, code: "BOOKING_EXPIRED", appointment };
+}
+
+export async function markTransactionPaid(transactionId, appointmentId, patch = {}) {
+  const filter = String(transactionId).startsWith("cs_live_")
+    ? { transactionId }
+    : { transactionId, status: { $in: ["Pending", "Unpaid"] } };
+  const txDoc = await transactions.findOne(filter);
+  if (!txDoc) return null;
+  if (txDoc.status === "Paid") return txDoc;
+  const set = { status: "Paid", paidAt: new Date(), ...patch };
+  const updated = await transactions.findOneAndUpdate(
+    { _id: txDoc._id },
+    { $set: set },
+    { returnDocument: "after" },
+  );
+  const confirm = await confirmPaidBooking(appointmentId || txDoc.appointmentId, txDoc.transactionId);
+  return { ...updated, _confirm: confirm };
 }

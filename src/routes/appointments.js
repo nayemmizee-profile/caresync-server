@@ -10,7 +10,7 @@ import {
   todayStr,
 } from "../core.js";
 
-const BLOCKING_STATUSES = ["Pending", "Confirmed", "In-Progress"];
+const BLOCKING_STATUSES = ["Pending", "Confirmed", "In-Progress", "AwaitingPayment"];
 
 /** Booking with double-booking prevention (Challenge 2, part 2), queue flow, prescriptions, ratings. */
 export function appointmentRoutes(app) {
@@ -72,8 +72,9 @@ export function appointmentRoutes(app) {
         mode: slot.mode,
         fee: slot.fee,
         reason: String(b.reason || b.symptoms || "").slice(0, 2000),
-        status: "Pending",
+        status: "AwaitingPayment",
         paymentStatus: "Unpaid",
+        expiresAt: new Date(Date.now() + 10 * 60000),
         prescription: "",
         notes: "",
         rating: null,
@@ -176,6 +177,10 @@ export function appointmentRoutes(app) {
       );
       if (!appt)
         return res.status(404).json({ error: "Appointment not found" });
+      // Payment is mandatory: operators/admins cannot manually confirm/progress/complete an unpaid booking.
+      if (req.body.status && ["Confirmed", "In-Progress", "Completed"].includes(req.body.status) && appt.paymentStatus !== "Paid") {
+        return res.status(402).json({ error: "Payment required: this slot cannot be confirmed until the patient has paid." });
+      }
       const set = { updatedAt: new Date() };
       if (req.body.status) {
         if (!allowed.includes(req.body.status))

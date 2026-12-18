@@ -1,6 +1,6 @@
 import express from "express";
 import Stripe from "stripe";
-import { appointments, transactions, oid, clientUrl, getStripe, markSessionPaid, requireAuth, asyncH, expireStaleBookings, BOOKING_TTL_MINUTES } from "../core.js";
+import { appointments, transactions, oid, clientUrl, getStripe, markSessionPaid, confirmPaidBooking, markTransactionPaid, requireAuth, asyncH, expireStaleBookings, BOOKING_TTL_MINUTES } from "../core.js";
 
 /** Stripe webhook — must be registered BEFORE express.json() (needs raw body). */
 export function paymentWebhook(app) {
@@ -20,7 +20,15 @@ export function paymentWebhook(app) {
     }
     const sessionId = event?.data?.object?.id;
     const paymentStatus = event?.data?.object?.payment_status;
-    if (sessionId && (!event.type || event.type === "checkout.session.completed" || paymentStatus === "paid")) {
+    if (event?.type === "checkout.session.completed" && sessionId) {
+      await markSessionPaid(sessionId);
+    } else if (event?.type === "payment_intent.succeeded") {
+      const pi = event.data?.object || {};
+      const txId = pi.metadata?.transactionId;
+      const apptId = pi.metadata?.appointmentId;
+      if (txId && apptId) await markTransactionPaid(txId, apptId, { paymentIntentId: pi.id });
+      else if (sessionId && paymentStatus === "paid") await markSessionPaid(sessionId);
+    } else if (sessionId && paymentStatus === "paid") {
       await markSessionPaid(sessionId);
     }
     res.json({ received: true });
@@ -75,16 +83,21 @@ export function paymentRoutes(app) {
   }));
 
   app.get("/api/payments/verify", requireAuth(["patient"]), asyncH(async (req, res) => {
+    await expireStaleBookings();
     const stripe = getStripe();
     const sessionId = req.query.session_id;
     if (!sessionId) return res.status(400).json({ error: "session_id is required" });
     if (!stripe) return res.status(503).json({ error: "Stripe is not configured", code: "STRIPE_NOT_CONFIGURED" });
     const session = await stripe.checkout.sessions.retrieve(sessionId);
-    if (session.payment_status === "paid") {
-      const tx = await markSessionPaid(session.id);
-      return res.json({ status: "Paid", transactionId: tx?.transactionId || session.metadata?.transactionId });
+    if (session.payment_status !== "paid") return res.json({ status: session.payment_status || "unpaid" });
+    const appointmentId = session.metadata?.appointmentId;
+    const txId = session.metadata?.transactionId;
+    let tx = await markSessionPaid(session.id);
+    const confirm = appointmentId ? await confirmPaidBooking(appointmentId, txId || tx?.transactionId) : null;
+    if (confirm && !confirm.ok) {
+      return res.status(409).json({ status: "PaidButExpired", code: "BOOKING_EXPIRED", error: "Payment was received after the booking expired. Please rebook and contact support for a refund.", transactionId: txId || tx?.transactionId });
     }
-    res.json({ status: session.payment_status || "unpaid" });
+    return res.json({ status: "Paid", transactionId: txId || tx?.transactionId || session.metadata?.transactionId });
   }));
 
   app.post("/api/payments/mock", requireAuth(["patient"]), asyncH(async (req, res) => {
@@ -102,7 +115,8 @@ export function paymentRoutes(app) {
       amount: Number(appt.fee), currency: "EUR", status: "Paid", gateway: "demo",
       createdAt: new Date(), paidAt: new Date(),
     });
-    await appointments.updateOne({ _id: appt._id }, { $set: { paymentStatus: "Paid", status: "Confirmed", transactionId, updatedAt: new Date() } });
+    const confirm = await confirmPaidBooking(appt._id, transactionId);
+    if (!confirm.ok) return res.status(409).json({ error: `This booking expired after ${BOOKING_TTL_MINUTES} minutes without payment. The slot has been released — please book a new slot.`, code: "BOOKING_EXPIRED" });
     res.json({ status: "Paid", transactionId, gateway: "demo" });
   }));
 

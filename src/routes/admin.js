@@ -74,7 +74,7 @@ export function adminRoutes(app) {
       slots.find({ date: { $gte: from, $lte: to }, active: { $ne: false } }).sort({ date: 1, startTime: 1 }).toArray(),
       appointments.find({
         date: { $gte: from, $lte: to },
-        status: { $in: ["Pending", "Confirmed", "In-Progress", "Completed"] },
+        status: { $in: ["Pending", "AwaitingPayment", "Confirmed", "In-Progress", "Completed"] },
       }).toArray(),
     ]);
     const apptBySlot = new Map(appts.map((a) => [a.slotId, a]));
