@@ -1,4 +1,4 @@
-import { slots, doctors, oid, todayStr, resolveDoctor, slotClash, requireAuth, asyncH, enrichSlot, enrichSlots, slotCapacity, MAX_SLOT_CAPACITY } from "../core.js";
+import { slots, doctors, oid, todayStr, resolveDoctor, slotClash, requireAuth, asyncH, enrichSlot, enrichSlots, slotCapacity, MAX_SLOT_CAPACITY, DEFAULT_SLOT_CAPACITY } from "../core.js";
 
 /** Consultation slots with true time-overlap prevention (Challenge 2, part 1) + patient capacity. */
 export function slotRoutes(app) {
@@ -37,7 +37,7 @@ export function slotRoutes(app) {
   app.post("/api/slots", requireAuth(["operator", "admin"]), asyncH(async (req, res) => {
     const { date, startTime, endTime, mode } = req.body || {};
     let fee = Number(req.body?.fee);
-    const capacity = parseCapacity(req.body?.capacity ?? req.body?.maxPatients, 1);
+    const capacity = parseCapacity(req.body?.capacity ?? req.body?.maxPatients, DEFAULT_SLOT_CAPACITY);
     if (capacity === null) return res.status(400).json({ error: `Patient limit must be between 1 and ${MAX_SLOT_CAPACITY}` });
     if (!date || !startTime || !endTime || !mode) return res.status(400).json({ error: "Date, start time, end time and mode are required" });
     if (startTime >= endTime) return res.status(400).json({ error: "End time must be after start time" });

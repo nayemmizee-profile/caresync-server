@@ -121,10 +121,11 @@ export async function slotClash(doctorProfileId, date, startTime, endTime, exclu
 /* ---------- slot capacity + queue numbers ---------- */
 export const SLOT_BLOCKING_STATUSES = ["Pending", "AwaitingPayment", "Confirmed", "In-Progress"];
 export const MAX_SLOT_CAPACITY = 50;
+export const DEFAULT_SLOT_CAPACITY = 10;
 
 export function slotCapacity(slot) {
-  const n = Number(slot?.capacity ?? slot?.maxPatients ?? 1);
-  return Number.isFinite(n) && n >= 1 ? Math.min(MAX_SLOT_CAPACITY, Math.floor(n)) : 1;
+  const n = Number(slot?.capacity ?? slot?.maxPatients ?? DEFAULT_SLOT_CAPACITY);
+  return Number.isFinite(n) && n >= 1 ? Math.min(MAX_SLOT_CAPACITY, Math.floor(n)) : DEFAULT_SLOT_CAPACITY;
 }
 export function slotBookingOpen(slot) {
   return slot?.active !== false && slot?.bookingOpen !== false && slot?.bookingPaused !== true;
