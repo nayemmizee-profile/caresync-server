@@ -10,6 +10,7 @@ import { miscRoutes } from "./routes/misc.js";
 import { analyticsRoutes } from "./routes/analytics.js";
 import { adminRoutes } from "./routes/admin.js";
 import { aiRoutes } from "./routes/ai.js";
+import { jwtAuthRoutes } from "./routes/jwtAuth.js";
 import { expireStaleBookings } from "./core.js";
 
 const app = express();
@@ -29,6 +30,7 @@ app.use(express.json({ limit: "1mb" }));
 
 app.get("/api/health", (_req, res) => res.json({ ok: true, service: "caresync-api", time: new Date().toISOString() }));
 
+jwtAuthRoutes(app);
 doctorRoutes(app);
 slotRoutes(app);
 appointmentRoutes(app);

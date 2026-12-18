@@ -42,8 +42,35 @@ export async function resolveDoctor(ref) {
   return doctors.findOne({ $or: [{ slug: ref }, { ownerId: ref }] });
 }
 
-/* ---------- BetterAuth session forwarding + role middleware (Challenge 3) ---------- */
+/* ---------- JWT (Bearer tokens) + BetterAuth session forwarding (Challenge 3) ---------- */
+import jwt from "jsonwebtoken";
+
+const JWT_SECRET = process.env.JWT_SECRET || "dev-only-jwt-secret-change-before-production";
+if (!process.env.JWT_SECRET) console.warn("[warn] JWT_SECRET not set in server/.env — using insecure dev fallback. Set a random 32+ char secret.");
+export const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || "7d";
+
+export function signToken(user) {
+  return jwt.sign(
+    { sub: user.id || user._id?.toString(), email: user.email, name: user.name, role: user.role || "patient" },
+    JWT_SECRET,
+    { expiresIn: JWT_EXPIRES_IN },
+  );
+}
+
+export function verifyToken(token) {
+  const p = jwt.verify(token, JWT_SECRET);
+  return { user: { id: p.sub, email: p.email, name: p.name, role: p.role || "patient" }, via: "jwt" };
+}
+
 export async function sessionFor(req) {
+  // 1) JWT Bearer token (stateless) — tried first; invalid/expired falls through to cookie.
+  const authHeader = req.headers.authorization || "";
+  if (authHeader.startsWith("Bearer ")) {
+    try {
+      return verifyToken(authHeader.slice(7).trim());
+    } catch { /* fall through to BetterAuth cookie */ }
+  }
+  // 2) BetterAuth session cookie, validated against the Next.js app.
   const cookie = req.headers.cookie;
   if (!cookie) return null;
   const base = (process.env.NEXT_AUTH_URL || "http://localhost:3000").replace(/\/$/, "");
