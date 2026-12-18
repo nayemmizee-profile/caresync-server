@@ -222,9 +222,10 @@ export function appointmentRoutes(app) {
         return res
           .status(400)
           .json({ error: "You can rate after the consultation is completed" });
+      const comment = String(req.body.comment || "").trim().slice(0, 500);
       await appointments.updateOne(
         { _id: appt._id },
-        { $set: { rating, updatedAt: new Date() } },
+        { $set: { rating, ratingComment: comment, ratedAt: new Date(), updatedAt: new Date() } },
       );
       const [agg] = await appointments
         .aggregate([
@@ -239,6 +240,26 @@ export function appointmentRoutes(app) {
         );
       }
       res.json({ ok: true });
+    }),
+  );
+
+  // Public reviews for a doctor (rated completed appointments, newest first).
+  app.get(
+    "/api/doctors/:id/reviews",
+    asyncH(async (req, res) => {
+      const doctor = await resolveDoctor(req.params.id);
+      if (!doctor) return res.status(404).json({ error: "Doctor not found" });
+      const items = await appointments
+        .find(
+          { doctorId: doctor._id.toString(), rating: { $ne: null }, status: "Completed" },
+          { projection: { patientName: 1, rating: 1, ratingComment: 1, ratedAt: 1, date: 1, mode: 1 } },
+        )
+        .sort({ ratedAt: -1, date: -1 })
+        .limit(50)
+        .toArray();
+      const distribution = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+      for (const r of items) distribution[r.rating] = (distribution[r.rating] || 0) + 1;
+      res.json({ items, total: items.length, average: doctor.rating || 0, distribution });
     }),
   );
 }
