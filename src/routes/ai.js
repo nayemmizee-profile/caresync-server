@@ -12,12 +12,19 @@ const EMERGENCY_KEYS = ["chest pain", "cannot breathe", "can't breathe", "severe
 const DISCLAIMER = {
   en: "Live Doctor AI gives general information only and does not replace professional medical advice, diagnosis or treatment. If your symptoms are severe or sudden, go to the nearest emergency department (Notaufnahme) or call 112.",
   de: "Live Doctor KI liefert nur allgemeine Informationen und ersetzt keine professionelle medizinische Beratung, Diagnose oder Behandlung. Bei starken oder plötzlichen Symptomen gehen Sie in die nächste Notaufnahme oder rufen Sie 112 an.",
+  bn: "Live Doctor AI শুধুমাত্র সাধারণ তথ্য দেয় এবং পেশাদার চিকিৎসা পরামর্শ, রোগ নির্ণয় বা চিকিৎসার বিকল্প নয়। গুরুতর বা হঠাৎ উপসর্গ হলে নিকটতম জরুরি বিভাগে (Notaufnahme) যান অথবা 112-এ কল করুন।",
 };
 const URGENCY = {
   en: { urgent: "Urgent — seek emergency care now", routine: "Routine — book a consultation" },
   de: { urgent: "Dringend — jetzt Notaufnahme aufsuchen", routine: "Normal — Beratung buchen" },
+  bn: { urgent: "জরুরি — এখনই জরুরি সেবা নিন", routine: "সাধারণ — পরামর্শ বুক করুন" },
 };
 function fallbackReply(locale, triage) {
+  if (locale === "bn") {
+    return triage.urgencyKey === "urgent"
+      ? `আপনার বর্ণনা অনুযায়ী এটি তাৎক্ষণিক মনোযোগ প্রয়োজন — অনুগ্রহ করে নিকটতম জরুরি বিভাগে (Notaufnahme) যান অথবা এখনই 112-এ কল করুন। জরুরি সেবার পর একজন ${triage.department} বিশেষজ্ঞ ফলো-আপে সাহায্য করতে পারেন।`
+      : `আপনার উপসর্গ অনুযায়ী ${triage.department} বিশেষজ্ঞের সাথে পরামর্শ করা বুদ্ধিমানের পরের ধাপ। একজন ডাক্তার আপনাকে পরীক্ষা করে, প্রয়োজনীয় পরীক্ষা দিয়ে কারণ নিশ্চিত করতে পারেন। নিচে যাচাইকৃত ${triage.department} বিশেষজ্ঞ দেখুন অথবা স্লট বুক করুন।`;
+  }
   if (locale === "de") {
     return triage.urgencyKey === "urgent"
       ? `Aufgrund Ihrer Beschreibung ist dies dringend — bitte gehen Sie sofort in die nächste Notaufnahme oder rufen Sie 112 an. Nach der Notfallversorgung kann ein ${triage.department}-Facharzt bei der Nachsorge helfen.`
@@ -47,14 +54,16 @@ export function aiRoutes(app) {
   app.post("/api/ai/chat", asyncH(async (req, res) => {
     const message = String(req.body?.message || "").slice(0, 1000).trim();
     if (!message) return res.status(400).json({ error: "Please describe your symptoms or health question" });
-    const locale = req.body?.locale === "de" ? "de" : "en";
+    const locale = ["de", "bn"].includes(req.body?.locale) ? req.body.locale : "en";
     const triage = ruleTriage(message);
     let reply = null;
     if (process.env.GEMINI_API_KEY) {
       try {
-        const prompt = locale === "de"
-          ? `Du bist der KI-Gesundheitsassistent von Live Doctor. Antworte auf Deutsch. Gib vorsichtige allgemeine Triage-Informationen (keine Diagnose), schlage einen wahrscheinlichen Fachbereich vor und sage, wann dringende Hilfe nötig ist. Maximal 130 Wörter. Nutzer: "${message}"`
-          : `You are Live Doctor's AI health assistant. Give cautious, general triage information (not a diagnosis), suggest a likely department, and advise when to seek urgent care. Keep it under 130 words. User: "${message}"`;
+        const prompt = locale === "bn"
+          ? `আপনি Live Doctor-এর AI স্বাস্থ্য সহকারী। বাংলায় উত্তর দিন। সতর্ক, সাধারণ ট্রায়াজ তথ্য দিন (রোগ নির্ণয় নয়), সম্ভাব্য বিভাগের পরামর্শ দিন এবং কখন জরুরি সেবা নিতে হবে জানান। ১৩০ শব্দের মধ্যে রাখুন। ব্যবহারকারী: "${message}"`
+          : locale === "de"
+            ? `Du bist der KI-Gesundheitsassistent von Live Doctor. Antworte auf Deutsch. Gib vorsichtige allgemeine Triage-Informationen (keine Diagnose), schlage einen wahrscheinlichen Fachbereich vor und sage, wann dringende Hilfe nötig ist. Maximal 130 Wörter. Nutzer: "${message}"`
+            : `You are Live Doctor's AI health assistant. Give cautious, general triage information (not a diagnosis), suggest a likely department, and advise when to seek urgent care. Keep it under 130 words. User: "${message}"`;
         for (const model of ["gemini-2.0-flash", "gemini-1.5-flash"]) {
           const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${process.env.GEMINI_API_KEY}`, {
             method: "POST", headers: { "Content-Type": "application/json" },
