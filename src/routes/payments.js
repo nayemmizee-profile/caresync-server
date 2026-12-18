@@ -29,6 +29,10 @@ export function paymentWebhook(app) {
 
 /** Stripe Checkout, session verification, demo fallback, payment history, gateway callbacks. */
 export function paymentRoutes(app) {
+  // Tells the UI whether real Stripe is configured (never exposes keys).
+  app.get("/api/payments/config", (_req, res) => {
+    res.json({ stripeConfigured: Boolean(process.env.STRIPE_SECRET_KEY) });
+  });
   app.post("/api/payments/checkout", requireAuth(["patient"]), asyncH(async (req, res) => {
     await expireStaleBookings();
     const stripe = getStripe();
