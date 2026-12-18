@@ -24,6 +24,7 @@ export const testimonials = db.collection("testimonials");
 export const usersCol = db.collection("user");
 
 await bookmarks.createIndex({ userId: 1, doctorId: 1 }, { unique: true }).catch(() => {});
+await appointments.createIndex({ slotId: 1, queueNo: 1 }, { unique: true, partialFilterExpression: { queueNo: { $type: "number" } } }).catch(() => {});
 
 /* ---------- helpers ---------- */
 export const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -115,6 +116,38 @@ export async function slotClash(doctorProfileId, date, startTime, endTime, exclu
     ...(excludeId ? { _id: { $ne: oid(excludeId) } } : {}),
   }).toArray();
   return daySlots.some((s) => overlaps(startTime, endTime, s.startTime, s.endTime));
+}
+
+/* ---------- slot capacity + queue numbers ---------- */
+export const SLOT_BLOCKING_STATUSES = ["Pending", "AwaitingPayment", "Confirmed", "In-Progress"];
+export const MAX_SLOT_CAPACITY = 50;
+
+export function slotCapacity(slot) {
+  const n = Number(slot?.capacity ?? slot?.maxPatients ?? 1);
+  return Number.isFinite(n) && n >= 1 ? Math.min(MAX_SLOT_CAPACITY, Math.floor(n)) : 1;
+}
+export function slotBookingOpen(slot) {
+  return slot?.active !== false && slot?.bookingOpen !== false && slot?.bookingPaused !== true;
+}
+export async function countSlotBookings(slotId) {
+  return appointments.countDocuments({ slotId: String(slotId), status: { $in: SLOT_BLOCKING_STATUSES } });
+}
+export async function enrichSlot(slot) {
+  const capacity = slotCapacity(slot);
+  const bookedCount = await countSlotBookings(slot._id.toString());
+  return {
+    ...slot,
+    capacity,
+    maxPatients: capacity,
+    bookedCount,
+    seatsLeft: Math.max(0, capacity - bookedCount),
+    bookingOpen: slotBookingOpen(slot),
+    fullyBooked: bookedCount >= capacity,
+    isFull: bookedCount >= capacity,
+  };
+}
+export async function enrichSlots(list) {
+  return Promise.all((list || []).map(enrichSlot));
 }
 
 /* ---------- Stripe ---------- */

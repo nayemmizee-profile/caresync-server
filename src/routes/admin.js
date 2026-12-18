@@ -1,4 +1,4 @@
-import { doctors, slots, appointments, transactions, messages, usersCol, oid, todayStr, resolveDoctor, requireAuth, asyncH, expireStaleBookings } from "../core.js";
+import { doctors, slots, appointments, transactions, messages, usersCol, oid, todayStr, resolveDoctor, requireAuth, asyncH, expireStaleBookings, slotCapacity, slotBookingOpen, SLOT_BLOCKING_STATUSES } from "../core.js";
 import { seedIfEmpty } from "../seedData.js";
 
 /** Admin: verification queue, live status, slot bookings, payment audit, users, support inbox, catalogue seed. */
@@ -63,7 +63,7 @@ export function adminRoutes(app) {
     res.json(enriched);
   }));
 
-  // Per-doctor slot occupancy for the next N days: booked (with patient) vs free.
+  // Per-doctor slot occupancy for the next N days: capacity, booked seats, queue numbers.
   app.get("/api/admin/slots-overview", requireAuth(["admin"]), asyncH(async (req, res) => {
     await expireStaleBookings();
     const days = Math.min(60, Math.max(1, Number(req.query.days) || 14));
@@ -71,23 +71,40 @@ export function adminRoutes(app) {
     const to = new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
     const [docList, slotList, appts] = await Promise.all([
       doctors.find({}).sort({ live: -1, name: 1 }).toArray(),
-      slots.find({ date: { $gte: from, $lte: to }, active: { $ne: false } }).sort({ date: 1, startTime: 1 }).toArray(),
+      slots.find({ date: { $gte: from, $lte: to } }).sort({ date: 1, startTime: 1 }).toArray(),
       appointments.find({
         date: { $gte: from, $lte: to },
-        status: { $in: ["Pending", "AwaitingPayment", "Confirmed", "In-Progress", "Completed"] },
-      }).toArray(),
+        status: { $in: [...SLOT_BLOCKING_STATUSES, "Completed"] },
+      }).sort({ queueNo: 1, createdAt: 1 }).toArray(),
     ]);
-    const apptBySlot = new Map(appts.map((a) => [a.slotId, a]));
+    const bySlot = new Map();
+    for (const a of appts) {
+      if (!bySlot.has(a.slotId)) bySlot.set(a.slotId, []);
+      bySlot.get(a.slotId).push(a);
+    }
     const byDoctor = new Map();
     for (const s of slotList) {
-      const a = apptBySlot.get(s._id.toString());
+      const list = bySlot.get(s._id.toString()) || [];
+      const capacity = slotCapacity(s);
+      const bookingOpen = slotBookingOpen(s);
+      const taken = list.filter((a) => SLOT_BLOCKING_STATUSES.includes(a.status)).length;
       const entry = {
         _id: s._id, date: s.date, startTime: s.startTime, endTime: s.endTime, mode: s.mode, fee: s.fee,
-        booked: Boolean(a),
-        patientName: a?.patientName || null,
-        appointmentStatus: a?.status || null,
-        paymentStatus: a?.paymentStatus || null,
-        appointmentId: a?._id?.toString() || null,
+        capacity, maxPatients: capacity, bookingOpen, active: s.active !== false,
+        bookedCount: taken,
+        seatsLeft: Math.max(0, capacity - taken),
+        fullyBooked: taken >= capacity,
+        booked: taken > 0,
+        patients: list.map((a) => ({
+          appointmentId: a._id.toString(), patientName: a.patientName, queueNo: a.queueNo ?? null,
+          appointmentStatus: a.status, paymentStatus: a.paymentStatus,
+        })),
+        // backwards-compatible single-patient fields (first booking)
+        patientName: list[0]?.patientName || null,
+        queueNo: list[0]?.queueNo ?? null,
+        appointmentStatus: list[0]?.status || null,
+        paymentStatus: list[0]?.paymentStatus || null,
+        appointmentId: list[0]?._id?.toString() || null,
       };
       if (!byDoctor.has(s.doctorId)) byDoctor.set(s.doctorId, []);
       byDoctor.get(s.doctorId).push(entry);
@@ -101,8 +118,10 @@ export function adminRoutes(app) {
           verified: d.verified, status: d.status,
         },
         slots: list,
-        bookedCount: list.filter((s) => s.booked).length,
-        freeCount: list.filter((s) => !s.booked).length,
+        bookedCount: list.reduce((sum, s) => sum + s.bookedCount, 0),
+        freeCount: list.reduce((sum, s) => sum + s.seatsLeft, 0),
+        fullCount: list.filter((s) => s.fullyBooked).length,
+        pausedCount: list.filter((s) => !s.bookingOpen).length,
       };
     }));
   }));

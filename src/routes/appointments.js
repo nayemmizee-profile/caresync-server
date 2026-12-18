@@ -8,9 +8,12 @@ import {
   resolveDoctor,
   slots,
   todayStr,
+  SLOT_BLOCKING_STATUSES,
+  slotCapacity,
+  slotBookingOpen,
 } from "../core.js";
 
-const BLOCKING_STATUSES = ["Pending", "Confirmed", "In-Progress", "AwaitingPayment"];
+const BLOCKING_STATUSES = SLOT_BLOCKING_STATUSES;
 
 function cleanPrescriptionDetails(input) {
   if (!input || typeof input !== "object") return null;
@@ -83,20 +86,50 @@ export function appointmentRoutes(app) {
         return res.status(400).json({ error: "This slot is in the past" });
 
       const doctor = await doctors.findOne({ _id: oid(slot.doctorId) });
-      const collision = await appointments.findOne({
-        doctorId: slot.doctorId,
-        date: slot.date,
-        startTime: slot.startTime,
-        endTime: slot.endTime,
+
+      // Capacity + booking-open checks (doctor may pause booking at any time).
+      const capacity = slotCapacity(slot);
+      if (!slotBookingOpen(slot)) {
+        return res.status(409).json({ error: "Booking is currently paused for this slot. Please choose another time." });
+      }
+      const activeCount = await appointments.countDocuments({
+        slotId: slot._id.toString(),
         status: { $in: BLOCKING_STATUSES },
       });
-      if (collision)
-        return res
-          .status(409)
-          .json({
-            error:
-              "This slot has just been booked. Please choose another time.",
-          });
+      if (activeCount >= capacity) {
+        return res.status(409).json({
+          error: `This slot is fully booked (${capacity} patient${capacity === 1 ? "" : "s"}). Please choose another time.`,
+          code: "SLOT_FULL",
+          capacity,
+          bookedCount: activeCount,
+        });
+      }
+
+      // Atomically allocate the next queue number for this slot. Queue numbers are
+      // never reused, so cancellations/expiries do not renumber later patients.
+      let queueNo = null;
+      let reserved = false;
+      for (let attempt = 0; attempt < 3 && !reserved; attempt++) {
+        const fresh = await slots.findOne({ _id: slot._id });
+        if (!fresh || !slotBookingOpen(fresh)) break;
+        const next = (Number(fresh.queueCounter) || 0) + 1;
+        const claim = await slots.findOneAndUpdate(
+          { _id: fresh._id, queueCounter: Number(fresh.queueCounter) || 0 },
+          { $set: { queueCounter: next, updatedAt: new Date() } },
+          { returnDocument: "after" },
+        );
+        if (claim) {
+          if (next > slotCapacity(claim) && (await appointments.countDocuments({ slotId: slot._id.toString(), status: { $in: BLOCKING_STATUSES } })) >= slotCapacity(claim)) {
+            break;
+          }
+          queueNo = next;
+          slot = claim;
+          reserved = true;
+        }
+      }
+      if (!reserved) {
+        return res.status(409).json({ error: "This slot just filled up. Please choose another time.", code: "SLOT_FULL" });
+      }
 
       const appointment = {
         slotId: slot._id.toString(),
@@ -114,6 +147,8 @@ export function appointmentRoutes(app) {
         endTime: slot.endTime,
         mode: slot.mode,
         fee: slot.fee,
+        queueNo,
+        slotCapacity: slotCapacity(slot),
         reason: String(b.reason || b.symptoms || "").slice(0, 2000),
         status: "AwaitingPayment",
         paymentStatus: "Unpaid",

@@ -1,7 +1,14 @@
-import { slots, doctors, oid, todayStr, resolveDoctor, slotClash, requireAuth, asyncH } from "../core.js";
+import { slots, doctors, oid, todayStr, resolveDoctor, slotClash, requireAuth, asyncH, enrichSlot, enrichSlots, slotCapacity, MAX_SLOT_CAPACITY } from "../core.js";
 
-/** Consultation slots with true time-overlap prevention (Challenge 2, part 1). */
+/** Consultation slots with true time-overlap prevention (Challenge 2, part 1) + patient capacity. */
 export function slotRoutes(app) {
+  function parseCapacity(v, fallback = 1) {
+    if (v === undefined || v === null || v === "") return fallback;
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < 1) return null;
+    return Math.min(MAX_SLOT_CAPACITY, Math.floor(n));
+  }
+
   app.get("/api/slots/mine", requireAuth(["operator", "admin"]), asyncH(async (req, res) => {
     let doctorId = null;
     if (req.user.role === "admin" && req.query.doctorId) {
@@ -12,7 +19,8 @@ export function slotRoutes(app) {
       doctorId = d?._id.toString();
     }
     if (!doctorId) return res.json([]);
-    res.json(await slots.find({ doctorId }).sort({ date: 1, startTime: 1 }).toArray());
+    const list = await slots.find({ doctorId }).sort({ date: 1, startTime: 1 }).toArray();
+    res.json(await enrichSlots(list));
   }));
 
   app.get("/api/slots", asyncH(async (req, res) => {
@@ -22,12 +30,15 @@ export function slotRoutes(app) {
       query.doctorId = d ? d._id.toString() : req.query.doctorId;
     }
     if (req.query.from || !req.query.all) query.date = { $gte: req.query.from || todayStr() };
-    res.json(await slots.find(query).sort({ date: 1, startTime: 1 }).limit(200).toArray());
+    const list = await slots.find(query).sort({ date: 1, startTime: 1 }).limit(200).toArray();
+    res.json(await enrichSlots(list));
   }));
 
   app.post("/api/slots", requireAuth(["operator", "admin"]), asyncH(async (req, res) => {
     const { date, startTime, endTime, mode } = req.body || {};
     let fee = Number(req.body?.fee);
+    const capacity = parseCapacity(req.body?.capacity ?? req.body?.maxPatients, 1);
+    if (capacity === null) return res.status(400).json({ error: `Patient limit must be between 1 and ${MAX_SLOT_CAPACITY}` });
     if (!date || !startTime || !endTime || !mode) return res.status(400).json({ error: "Date, start time, end time and mode are required" });
     if (startTime >= endTime) return res.status(400).json({ error: "End time must be after start time" });
     if (date < todayStr()) return res.status(400).json({ error: "Cannot create a slot in the past" });
@@ -46,10 +57,14 @@ export function slotRoutes(app) {
     const slot = {
       doctorId: doctorProfileId, ownerId: doctor.ownerId || req.user.id,
       doctorName: doctor.name, specialty: doctor.specialty,
-      date, startTime, endTime, fee: Number(fee), mode, active: true, createdAt: new Date(),
+      date, startTime, endTime, fee: Number(fee), mode,
+      capacity, maxPatients: capacity,
+      active: true, bookingOpen: req.body.bookingOpen !== false,
+      bookedCount: 0, queueCounter: 0,
+      createdAt: new Date(),
     };
     const result = await slots.insertOne(slot);
-    res.status(201).json({ _id: result.insertedId, ...slot });
+    res.status(201).json(await enrichSlot({ _id: result.insertedId, ...slot }));
   }));
 
   app.patch("/api/slots/:id", requireAuth(["operator", "admin"]), asyncH(async (req, res) => {
@@ -65,9 +80,26 @@ export function slotRoutes(app) {
     const set = { date: nd, startTime: ns, endTime: ne, updatedAt: new Date() };
     if (fee !== undefined) set.fee = Number(fee);
     if (mode) set.mode = mode;
-    if (req.body.active !== undefined) set.active = Boolean(req.body.active);
+
+    let capacity = slotCapacity(slot);
+    if (req.body.capacity !== undefined || req.body.maxPatients !== undefined) {
+      const parsed = parseCapacity(req.body.capacity ?? req.body.maxPatients, capacity);
+      if (parsed === null) return res.status(400).json({ error: `Patient limit must be between 1 and ${MAX_SLOT_CAPACITY}` });
+      capacity = parsed;
+      set.capacity = capacity;
+      set.maxPatients = capacity;
+    }
+
+    if (req.body.bookingOpen !== undefined) set.bookingOpen = Boolean(req.body.bookingOpen);
+    if (req.body.bookingPaused !== undefined) set.bookingOpen = !Boolean(req.body.bookingPaused);
+    if (req.body.active !== undefined) {
+      set.active = Boolean(req.body.active);
+      if (!set.active) set.bookingOpen = false;
+    }
+    if (set.bookingOpen === true) set.active = true;
+
     await slots.updateOne({ _id: slot._id }, { $set: set });
-    res.json({ ok: true, slot: await slots.findOne({ _id: slot._id }) });
+    res.json({ ok: true, slot: await enrichSlot(await slots.findOne({ _id: slot._id })) });
   }));
 
   app.delete("/api/slots/:id", requireAuth(["operator", "admin"]), asyncH(async (req, res) => {
