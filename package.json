@@ -4,9 +4,13 @@
   "type": "module",
   "scripts": {
     "dev": "nodemon index.js",
-    "start": "node index.js"
+    "start": "node index.js",
+    "add-slots": "node scripts/add-slots.mjs"
   },
   "dependencies": {
+    "@better-auth/mongo-adapter": "^1.7.31",
+    "@google/genai": "^3.12.0",
+    "better-auth": "^1.7.31",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",

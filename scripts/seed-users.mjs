@@ -1,8 +1,9 @@
 /**
  * Creates the three demo accounts required by the assignment brief and seeds
- * demo specialists/slots. Run while BOTH apps are running:
+ * demo specialists/slots. BetterAuth runs in the API server, so only the
+ * API needs to be running (the Next.js client is not involved in seeding):
  *
- *   npm run dev            (in repo root, or start client + server)
+ *   npm run dev            (in repo root, or start the API on its own)
  *   npm run seed:users     (in repo root)
  *
  * Accounts:
@@ -10,13 +11,13 @@
  *   doctor@caresync.com  / Doctor@123    (operator + approved specialist profile)
  *   patient@caresync.com / Patient@123   (patient)
  *
- * Env overrides: NEXT_URL, API_URL, MONGODB_URI, MONGODB_DB
+ * Env overrides: API_URL, AUTH_URL (defaults to API_URL), MONGODB_URI, MONGODB_DB
  */
 import "dotenv/config";
 import { MongoClient } from "mongodb";
 
-const NEXT_URL = (process.env.NEXT_URL || process.env.NEXT_AUTH_URL || "http://localhost:3000").replace(/\/$/, "");
 const API_URL = (process.env.API_URL || "http://localhost:4000").replace(/\/$/, "");
+const AUTH_URL = (process.env.AUTH_URL || API_URL).replace(/\/$/, "");
 const MONGODB_URI = process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/CareSync";
 const DB_NAME = process.env.MONGODB_DB || "CareSync";
 
@@ -32,7 +33,7 @@ function cookiesFrom(res) {
 }
 
 async function signUpOrIn(account) {
-  const up = await fetch(`${NEXT_URL}/api/auth/sign-up/email`, {
+  const up = await fetch(`${AUTH_URL}/api/auth/sign-up/email`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Origin: NEXT_URL },
     body: JSON.stringify(account),
@@ -41,7 +42,7 @@ async function signUpOrIn(account) {
   if (up.ok) return { cookie: cookiesFrom(up), created: true };
   const text = await up.text();
   console.log(`  sign-up for ${account.email} not ok (${up.status}) ${text.slice(0, 120)} — trying sign-in…`);
-  const inn = await fetch(`${NEXT_URL}/api/auth/sign-in/email`, {
+  const inn = await fetch(`${AUTH_URL}/api/auth/sign-in/email`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Origin: NEXT_URL },
     body: JSON.stringify({ email: account.email, password: account.password }),
@@ -62,7 +63,7 @@ async function api(path, { method = "GET", cookie = "", body } = {}) {
 }
 
 async function main() {
-  console.log(`Seeding demo data → Next ${NEXT_URL} · API ${API_URL}`);
+  console.log(`Seeding demo data → Auth ${AUTH_URL} · API ${API_URL}`);
 
   // 1) public specialist catalogue + slots (idempotent)
   const seed = await api("/api/admin/seed", { method: "POST" });

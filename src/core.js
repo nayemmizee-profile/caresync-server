@@ -1,5 +1,6 @@
 import { MongoClient, ObjectId } from "mongodb";
 import Stripe from "stripe";
+import { auth } from "./auth.js";
 
 /* ---------- database connection (MongoDB Atlas via MONGODB_URI) ---------- */
 let client;
@@ -47,7 +48,7 @@ export async function resolveDoctor(ref) {
   return doctors.findOne({ $or: [{ slug: ref }, { ownerId: ref }] });
 }
 
-/* ---------- JWT (Bearer tokens) + BetterAuth session forwarding (Challenge 3) ---------- */
+/* ---------- JWT (Bearer tokens) + BetterAuth sessions in-process (Challenge 3) ---------- */
 import jwt from "jsonwebtoken";
 
 const JWT_SECRET = process.env.JWT_SECRET || "dev-only-jwt-secret-change-before-production";
@@ -75,17 +76,20 @@ export async function sessionFor(req) {
       return verifyToken(authHeader.slice(7).trim());
     } catch { /* fall through to BetterAuth cookie */ }
   }
-  // 2) BetterAuth session cookie, validated against the Next.js app.
-  const cookie = req.headers.cookie;
-  if (!cookie) return null;
-  const base = (process.env.NEXT_AUTH_URL || "http://localhost:3000").replace(/\/$/, "");
-  const r = await fetch(`${base}/api/auth/get-session`, {
-    headers: { cookie },
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!r.ok) return null;
-  const data = await r.json();
-  return data?.session ? data : null;
+  // 2) BetterAuth session cookie — checked directly with Better Auth's own
+  //    server API (same process; BetterAuth runs in this Express server).
+  if (!req.headers.cookie) return null;
+  try {
+    const headers = new Headers();
+    for (const [k, v] of Object.entries(req.headers)) {
+      if (Array.isArray(v)) v.forEach((item) => headers.append(k, item));
+      else if (v !== undefined) headers.set(k, v);
+    }
+    const session = await auth.api.getSession({ headers });
+    return session?.user ? session : null;
+  } catch {
+    return null;
+  }
 }
 
 export function requireAuth(roles) {

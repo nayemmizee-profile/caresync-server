@@ -11,6 +11,8 @@ import { analyticsRoutes } from "./routes/analytics.js";
 import { adminRoutes } from "./routes/admin.js";
 import { aiRoutes } from "./routes/ai.js";
 import { jwtAuthRoutes } from "./routes/jwtAuth.js";
+import { auth } from "./auth.js";
+import { toNodeHandler } from "better-auth/node";
 import { expireStaleBookings } from "./core.js";
 
 const app = express();
@@ -26,11 +28,16 @@ app.use(cors({
 
 // Stripe webhook needs the raw body — registered before the JSON parser.
 paymentWebhook(app);
+// JWT exchange routes (/api/auth/token, /api/auth/me) must register BEFORE
+// the BetterAuth catch-all below; they read only headers, so no body parser needed.
+jwtAuthRoutes(app);
+// BetterAuth itself — the single auth server for the whole platform.
+// Mounted before express.json() because the handler reads the raw body.
+app.use("/api/auth", toNodeHandler(auth));
 app.use(express.json({ limit: "1mb" }));
 
 app.get("/api/health", (_req, res) => res.json({ ok: true, service: "caresync-api", time: new Date().toISOString() }));
 
-jwtAuthRoutes(app);
 doctorRoutes(app);
 slotRoutes(app);
 appointmentRoutes(app);
