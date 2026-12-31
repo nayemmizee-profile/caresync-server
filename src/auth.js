@@ -38,39 +38,50 @@ if (trustedOrigins.some((o) => o.includes(".vercel.app"))) {
   trustedOrigins.push("https://*.vercel.app");
 }
 
+// Public-suffix-aware registrable domain (vercel.app / onrender.com are
+// public suffixes — "caresync.vercel.app" itself IS the registrable domain,
+// so a cookie Domain of "vercel.app" is rejected by browsers).
+const PUBLIC_SUFFIXES = new Set([
+  "vercel.app", "onrender.com", "railway.app", "fly.dev", "netlify.app",
+  "pages.dev", "workers.dev", "herokuapp.com", "azurewebsites.net",
+  "appspot.com", "glitch.me", "replit.dev", "deno.dev", "uk", "co.uk",
+]);
+function registrableHost(url) {
+  try {
+    const h = new URL(url).hostname.toLowerCase();
+    const parts = h.split(".");
+    if (parts.length < 2) return h;
+    const lastTwo = parts.slice(-2).join(".");
+    if (PUBLIC_SUFFIXES.has(lastTwo)) return parts.slice(-3).join(".");
+    return lastTwo;
+  } catch { return null; }
+}
+function sharedCookieDomain() {
+  const override = (process.env.AUTH_COOKIE_DOMAIN || "").trim().replace(/^\./, "");
+  if (override) return override;
+  const apiFull = (() => { try { return new URL(baseURL).hostname.toLowerCase(); } catch { return null; } })();
+  if (!apiFull || apiFull === "localhost" || PUBLIC_SUFFIXES.has(apiFull)) return null;
+  const apiHost = registrableHost(baseURL);
+  const clientHosts = trustedOrigins.map(registrableHost).filter(Boolean);
+  return clientHosts.includes(apiHost) ? apiHost : null;
+}
+const cookieDomain = sharedCookieDomain();
+
 /**
  * Shared session-cookie scope (advanced.crossSubDomainCookies).
  *
  * Deployment shapes:
  *  - Same registrable domain (client app.example.com + api api.example.com):
  *    set the cookie on the parent domain (".example.com") so the browser
- *    sends it on EVERY request to both subdomains. Without it the cookie is
- *    host-only on the API domain, useSession() never sees it from the
- *    client origin, and AuthGuard loops /login ↔ dashboard forever.
+ *    sends it on EVERY request to both subdomains.
  *  - Different registrable domains (client *.vercel.app + api *.onrender.com):
  *    a shared Domain is impossible — cookies stay host-only on the API and
- *    the client must fetch sessions with credentials:"include" (it does).
- *    SameSite=None; Secure (below) is what makes those cross-site calls work.
+ *    the client must fetch sessions with credentials:"include" (it does,
+ *    with SameSite=None; Secure below). Public suffixes (vercel.app etc.)
+ *    are NEVER used as cookie domains — browsers reject them, which drops
+ *    the session cookie entirely (the "session could not be loaded" loop).
  * AUTH_COOKIE_DOMAIN overrides the auto-detection when needed.
  */
-function registrableHost(url) {
-  try {
-    const h = new URL(url).hostname;
-    const parts = h.split(".");
-    // Heuristic: last two labels = registrable domain (foo.co.uk style
-    // domains need AUTH_COOKIE_DOMAIN — documented in README).
-    return parts.length >= 2 ? parts.slice(-2).join(".") : h;
-  } catch { return null; }
-}
-function sharedCookieDomain() {
-  const override = (process.env.AUTH_COOKIE_DOMAIN || "").trim().replace(/^\./, "");
-  if (override) return override;
-  const apiHost = registrableHost(baseURL);
-  const clientHosts = trustedOrigins.map(registrableHost).filter(Boolean);
-  if (!apiHost || apiHost === "localhost") return null;
-  return clientHosts.includes(apiHost) ? apiHost : null;
-}
-const cookieDomain = sharedCookieDomain();
 if (isHttps && !process.env.BETTER_AUTH_URL) {
   console.warn("[warn] BETTER_AUTH_URL is not set — defaulting to http://localhost:4000. In production set it to this API's public origin.");
 }
